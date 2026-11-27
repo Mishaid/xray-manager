@@ -1,0 +1,55 @@
+{
+  "log": {
+    "logLevel": "warning",
+    "dnsLog": false,
+    "maskAddress": ""
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": 443,
+      "protocol": "vless",
+      "settings": {
+        "users": [],
+        "flow": "xtls-rprx-vision",
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "method": "raw",
+        "rawSettings": {
+          "acceptProxyProtocol": false,
+          "header": {
+            "type": "none"
+          }
+        },
+        "security": "reality",
+        "realitySettings": {
+          "show": false,
+          "target": "",
+          "serverNames": [],
+          "privateKey": "",
+          "shortIds": []
+        }
+      },
+      "tag": "main_inbound",
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ],
+        "metadataOnly": false,
+        "domainsExcluded": [],
+        "ipsExcluded": [],
+        "routeOnly": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "sendThrough": "origin",
+      "protocol": "freedom",
+      "tag": "main_outbound"
+    }
+  ]
+}

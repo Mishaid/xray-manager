@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+REQUIRED_COMMANDS=("curl" "jq" "openssl")
+CONFIG_PATH="/usr/local/etc/xray/config.json"
+USERS_DB_PATH="/usr/local/etc/xray/users.json"
+
+tmp_config=""
+tmp_users_db=""
+
+COMMAND="${1:-interactive}"
+if [[ $@ > 0 ]]; then
+    shift
+fi
+
+show_help() {
+    cat << EOF
+Usage: xray-manager [command] [command options]
+
+Commands:
+    install         Install xray on this machine
+    uninstall       Uninstall xray from this machine
+    user-create         Create ne user
+
+General Optinos:
+    -h, --help              Show help
+
+user-create options:
+    --name [username]       Specify username for a new user
+    -i                      Interactive user creation
+
+install options:
+    --reality-domain        Specify target domain for REALITY
+    -i                      Interactive installation
+
+Run without commands and options to start interactive mode
+EOF
+}
+
+cleanup() {
+    for tmp in "$@"; do
+        if [[ -n "$tmp" ]]; then
+            rm -f -- "$tmp"
+        fi
+    done
+}
+
+require_command() {
+    command -v "$1" > /dev/null 2>&1 || {
+        printf 'Required command not found: %s\n' "$1" >&2
+        return 1
+    }
+}
+
+user_create() {
+    if ! require_command xray; then
+        echo "Seems like xray not installed"
+        return 1
+    fi
+
+    local name=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -i)
+                name=""
+                until [[ -n "$name" ]]; do
+                    read -rp "Enter new username: " name
+                done
+
+                break
+                ;;
+            --name)
+                if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+                    echo "Error: --name requires a value"
+                    show_help
+                    return 1
+                fi
+
+                name="$2"
+                shift 2
+                ;;
+            *)
+                echo 'Unknown option'
+                show_help
+                return 1
+                ;;
+        esac
+    done
+
+    local uuid=$(xray uuid)
+    local short_id=$(openssl rand -hex 8)
+
+    # adding user to temp DB
+    if ! stat "$USERS_DB_PATH" &>/dev/null; then
+        jq --arg uuid "$uuid" --arg email "$name" --arg shortId "$short_id" -n \
+            '[{"username": $email, "uuid": $uuid, "shortId": $shortId}]' > $tmp_users_db
+    else
+        jq --arg uuid "$uuid" --arg email "$name" --arg shortId "$short_id" \
+            '. += [{"username": $email, "uuid": $uuid, "shortId": $shortId}]' \
+            $USERS_DB_PATH > $tmp_users_db
+    fi
+
+    # adding user to temp config
+    jq --arg uuid "$uuid" --arg email "$name" --arg shortId "$short_id" \
+        '.inbounds[0].settings.users += [{"id": $uuid,"email": $email}] |
+        .inbounds[0].streamSettings.realitySettings.shortIds += [$shortId]' \
+        $CONFIG_PATH > $tmp_config
+
+    # adding user to original DB and config
+    install -m 640 -o root -g xray $tmp_config $CONFIG_PATH
+    install -m 640 -o root -g xray $tmp_users_db $USERS_DB_PATH
+
+    systemctl restart xray
+    echo "new user $name added and xray restarted"
+}
+
+install_xray() {
+    local reality_target=""
+
+    while [[ "$#" -gt 0 ]]; do
+        case "$1" in
+            -i)
+                reality_target=""
+
+                until curl -sSL "https://$reality_target" &>/dev/null; do
+                    read -rp 'Enter target domain for REALIY (port 443 will be used in config): ' reality_target
+                done
+
+                break
+                ;;
+            --reality-domain)
+                if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+                    "--reality-domain requires a value"
+                    show_help
+                    return 1
+                fi
+
+                reality_target="$2"
+                if ! curl -sSL "https://$reality_target" 1>/dev/null; then
+                    echo 'Invalid target domain'
+                    return 1
+                fi
+                shift 2
+                ;;
+            *)
+                echo 'Unknown option'
+                show_help
+                return 1
+                ;;
+        esac
+    done
+
+    if systemctl is-active --quiet xray.service; then
+        echo "xray already installed and running"
+        return 0
+    elif command -v xray &>/dev/null; then
+        echo "xray already installed but not running"
+        return 1
+    else
+        echo "installing xray..."
+    fi
+
+    bash -c "$(curl -sSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
+
+    # setting reality target domain
+    target_name1="$reality_target"
+    target_name2="www.$reality_target"
+    reality_target="$reality_target:443"
+
+    # setting reality key pair
+    xray x25519 > /usr/local/etc/xray/.secret
+    local pkey=$(cat /usr/local/etc/xray/.secret | awk -F': ' '/PrivateKey/ {print $2}')
+
+    # adding reality secret key and reality target domain to temp config
+    jq --arg pkey "$pkey" --arg reality_target "$reality_target" --arg target_name1 "$target_name1" --arg target_name2 "$target_name2" \
+        '.inbounds[0].streamSettings.realitySettings.privateKey = $pkey |
+        .inbounds[0].streamSettings.realitySettings.target = $reality_target |
+        .inbounds[0].streamSettings.realitySettings.serverNames += [$target_name1, $target_name2]' \
+        config.json.example > $tmp_config
+
+    # installing config without users
+    install -m 640 -o root -g xray $tmp_config $CONFIG_PATH
+
+    # creating first user
+    local default_username="xuser"
+    user_create --name "$default_username"
+}
+
+uninstall_xray() {
+    echo 'uninstalling xray'
+    bash -c "$(curl -sSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ remove
+}
+
+manager_menu() {
+    echo "What do you want to do?"
+    echo "   0) Install xray"
+	echo "   1) Add a new user"
+	echo "   2) List all users"
+	echo "   3) Revoke existing user"
+	echo "   4) Uninstall xray"
+	echo "   5) Exit"
+	until [[ ${MENU_OPTION:-} =~ ^[0-5]$ ]]; do
+		read -rp "Select an option [0-5]: " MENU_OPTION
+	done
+	case "${MENU_OPTION}" in
+	0) install_xray -i;;
+	1) user_create -i ;;
+	2) user_list ;;
+	3) user_delete ;;
+	4) uninstall_xray ;;
+	5) exit 0 ;;
+	esac
+}
+
+# Entry point
+for command in "${REQUIRED_COMMANDS[@]}"; do
+    require_command "$command"
+done
+
+trap 'cleanup "$tmp_config" "$tmp_users_db"' EXIT
+trap 'cleanup "$tmp_config" "$tmp_users_db"; exit 1' SIGINT
+
+tmp_config=$(mktemp "config.json.XXXXXX")
+tmp_users_db=$(mktemp "users.json.XXXXXX")
+
+case "$COMMAND" in
+    install) install_xray $@ ;;
+    uninstall) uninstall_xray $@ ;;
+    interactive) manager_menu $@ ;;
+    user-create) user_create $@ ;;
+    -h|--help)
+        show_help
+        exit 0
+        ;;
+    *)
+        echo 'Unknown command'
+        show_help
+        exit 1
+        ;;
+esac
+
+# echo 'net.core.default_qdisc=fq' >> /etc/sysctl.d/99-custom.conf
+# echo 'net.ipv4.tcp_congestion_control=bbr' >> /etc/sysctl.d/99-custom.conf
