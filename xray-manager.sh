@@ -20,7 +20,8 @@ Usage: xray-manager [command] [command options]
 Commands:
     install         Install xray on this machine
     uninstall       Uninstall xray from this machine
-    user-create         Create ne user
+    user-create     Create new user
+    user-list       List all users
 
 General Optinos:
     -h, --help              Show help
@@ -50,6 +51,15 @@ require_command() {
         printf 'Required command not found: %s\n' "$1" >&2
         return 1
     }
+}
+
+user_list() {
+    if [[ ! -e  "$USERS_DB_PATH" ]]; then
+        echo 'Users database not created'
+        return 1
+    fi
+
+    jq -r '.[].username' "$USERS_DB_PATH"
 }
 
 user_create() {
@@ -229,6 +239,7 @@ case "$COMMAND" in
     uninstall) uninstall_xray $@ ;;
     interactive) manager_menu $@ ;;
     user-create) user_create $@ ;;
+    user-list) user_list $@ ;;
     -h|--help)
         show_help
         exit 0
