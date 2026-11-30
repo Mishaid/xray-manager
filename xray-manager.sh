@@ -68,6 +68,12 @@ user_create() {
         return 1
     fi
 
+    if [[ $# -eq 0 ]]; then
+        echo 'You should specify options for this function'
+        show_help
+        return 1
+    fi
+
     local name=""
 
     while [[ $# -gt 0 ]]; do
