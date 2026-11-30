@@ -106,6 +106,11 @@ user_create() {
         jq --arg uuid "$uuid" --arg email "$name" --arg shortId "$short_id" -n \
             '[{"username": $email, "uuid": $uuid, "shortId": $shortId}]' > $tmp_users_db
     else
+        # check if user exists
+        if user_list | grep "$name" &>/dev/null; then
+            echo "User $name already created"
+            return 1
+        fi
         jq --arg uuid "$uuid" --arg email "$name" --arg shortId "$short_id" \
             '. += [{"username": $email, "uuid": $uuid, "shortId": $shortId}]' \
             $USERS_DB_PATH > $tmp_users_db
