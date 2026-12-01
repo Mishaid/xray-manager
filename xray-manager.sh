@@ -189,6 +189,12 @@ install_xray() {
         echo "installing xray..."
     fi
 
+    if [[ -d /usr/local/etc/xray/ ]]; then
+        echo 'Existing config directory will be deleted'
+        sleep 5
+        rm -rfv -- /usr/local/etc/xray/
+    fi
+
     bash -c "$(curl -sSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
 
     # setting reality target domain
