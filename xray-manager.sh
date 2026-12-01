@@ -137,6 +137,12 @@ user_create() {
 }
 
 install_xray() {
+    if [[ $# -eq 0 ]]; then
+        echo 'You should specify options for this function'
+        show_help
+        return 1
+    fi
+
     local reality_target=""
 
     while [[ "$#" -gt 0 ]]; do
