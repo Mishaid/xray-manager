@@ -152,16 +152,12 @@ install_xray() {
                 ;;
             --reality-domain)
                 if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
-                    "--reality-domain requires a value"
+                    echo "--reality-domain requires a value"
                     show_help
                     return 1
                 fi
 
                 reality_target="$2"
-                if ! curl -sSL "https://$reality_target" 1>/dev/null; then
-                    echo 'Invalid target domain'
-                    return 1
-                fi
                 shift 2
                 ;;
             *)
@@ -171,6 +167,11 @@ install_xray() {
                 ;;
         esac
     done
+
+    if ! curl -sSL "https://$reality_target" 1>/dev/null; then
+        echo 'Invalid target domain'
+        return 1
+    fi
 
     if systemctl is-active --quiet xray.service; then
         echo "xray already installed and running"
