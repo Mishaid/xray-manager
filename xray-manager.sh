@@ -22,6 +22,7 @@ Commands:
     uninstall       Uninstall xray from this machine
     user-create     Create new user
     user-list       List all users
+    user-url        Generate URL for a user
 
 General Optinos:
     -h, --help              Show help
@@ -32,6 +33,10 @@ user-create options:
 
 user-list options:
     --all                   Show whole info about every user
+
+user-url options:
+    --name [username]       Specify username
+    -i                      Interactive URL creation
 
 install options:
     --reality-domain        Specify target domain for REALITY
@@ -81,6 +86,65 @@ user_list() {
                 ;;
         esac
     done
+}
+
+user_url() {
+    if [[ $# -eq 0 ]]; then
+        echo 'You should specify options for this function'
+        show_help
+        return 1
+    fi
+
+    local name=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -i)
+                name=""
+                echo '----------------------'
+                echo 'Current existing users:'
+                user_list
+                echo '----------------------'
+                until [[ -n "$name" ]]; do
+                    read -rp "Enter username: " name
+                done
+
+                break
+                ;;
+            --name)
+                if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+                    echo "Error: --name requires a value"
+                    show_help
+                    return 1
+                fi
+
+                name="$2"
+                shift 2
+                ;;
+            *)
+                echo 'Unknown option'
+                show_help
+                return 1
+                ;;
+        esac
+    done
+
+    # check if user exists
+    if ! jq --arg username "$name" -e '[.[] | select(.username == $username)]
+        | if length == 0 then error("Username not found") else .[] end' $USERS_DB_PATH &>/dev/null; then
+        echo "User $name does not exist"
+        return 1
+    fi
+
+    local ip=$(curl -sSL -4 ifconfig.me/ip)
+    local domain=$(jq -r '.inbounds[0].streamSettings.realitySettings.target' $CONFIG_PATH | cut -f 1 -d ":")
+    local uuid=$(user_list --all | grep "$name" | awk '{print $2}')
+    local short_id=$(user_list --all | grep "$name" | awk '{print $3}')
+    local pubkey=$(cat /usr/local/etc/xray/.secret | awk -F': ' '/Password/ {print $2}')
+    local hostname=$(hostname)
+
+    local url="vless://$uuid@$ip:443?type=tcp&security=reality&pbk=$pubkey&fp=chrome&sni=$domain&sid=$short_id&flow=xtls-rprx-vision#$hostname"
+    echo "$url"
 }
 
 user_create() {
@@ -252,9 +316,10 @@ manager_menu() {
     echo "   0) Install xray"
 	echo "   1) Add a new user"
 	echo "   2) List all users"
-	echo "   3) Revoke existing user"
-	echo "   4) Uninstall xray"
-	echo "   5) Exit"
+	echo "   3) Generate URL for user"
+	echo "   4) Revoke existing user"
+	echo "   5) Uninstall xray"
+	echo "   6) Exit"
 	until [[ ${MENU_OPTION:-} =~ ^[0-5]$ ]]; do
 		read -rp "Select an option [0-5]: " MENU_OPTION
 	done
@@ -262,9 +327,10 @@ manager_menu() {
 	0) install_xray -i;;
 	1) user_create -i ;;
 	2) user_list ;;
-	3) user_delete ;;
-	4) uninstall_xray ;;
-	5) exit 0 ;;
+	3) user_url -i ;;
+	4) user_delete ;;
+	5) uninstall_xray ;;
+	6) exit 0 ;;
 	esac
 }
 
@@ -285,6 +351,7 @@ case "$COMMAND" in
     interactive) manager_menu $@ ;;
     user-create) user_create $@ ;;
     user-list) user_list $@ ;;
+    user-url) user_url $@ ;;
     -h|--help)
         show_help
         exit 0
