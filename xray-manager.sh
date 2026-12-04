@@ -30,6 +30,9 @@ user-create options:
     --name [username]       Specify username for a new user
     -i                      Interactive user creation
 
+user-list options:
+    --all                   Show whole info about every user
+
 install options:
     --reality-domain        Specify target domain for REALITY
     -i                      Interactive installation
@@ -59,7 +62,25 @@ user_list() {
         return 1
     fi
 
-    jq -r '.[].username' "$USERS_DB_PATH"
+    if [[ $# -eq 0 ]]; then
+        jq -r '.[].username' "$USERS_DB_PATH"
+    fi
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --all)
+                jq -r '["USERNAME", "UUID", "SHORT_ID"],
+                    (.[] | [.username, .uuid, .shortId])
+                    | @tsv' /usr/local/etc/xray/users.json | column -t -s $'\t'
+                shift 1
+                ;;
+            *)
+                echo 'Unknown option'
+                show_help
+                return 1
+                ;;
+        esac
+    done
 }
 
 user_create() {
