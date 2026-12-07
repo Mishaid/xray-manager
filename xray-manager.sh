@@ -9,7 +9,7 @@ tmp_config=""
 tmp_users_db=""
 
 COMMAND="${1:-interactive}"
-if [[ $@ > 0 ]]; then
+if [[ $# -gt 0 ]]; then
     shift
 fi
 
@@ -105,6 +105,7 @@ user_delete() {
     fi
 
     local name=""
+    local short_id=""
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -144,22 +145,22 @@ user_delete() {
         return 1
     fi
 
-    local short_id=$(user_list --all | grep "$name" | awk '{print $3}')
+    short_id=$(user_list --all | grep "$name" | awk '{print $3}')
 
     # removing user and saving result config to temp file
     jq --arg email "$name" --arg shortId "$short_id" \
         '.inbounds |= map(.settings.users |= map(select(.email != $email))) |
         .inbounds[0].streamSettings.realitySettings.shortIds -= [$shortId]' \
-        $CONFIG_PATH > $tmp_config
+        $CONFIG_PATH > "$tmp_config"
 
     # removing user and saving result DB to temp file
     jq --arg email "$name" \
         'map(select(.username != $email))' \
-        $USERS_DB_PATH > $tmp_users_db
+        $USERS_DB_PATH > "$tmp_users_db"
 
     # removing user from the original DB and config
-    install -m 640 -o root -g xray $tmp_config $CONFIG_PATH
-    install -m 640 -o root -g xray $tmp_users_db $USERS_DB_PATH
+    install -m 640 -o root -g xray "$tmp_config" $CONFIG_PATH
+    install -m 640 -o root -g xray "$tmp_users_db" $USERS_DB_PATH
 
     systemctl restart xray
     echo "User $name removed and xray restarted"
@@ -173,6 +174,13 @@ user_url() {
     fi
 
     local name=""
+    local ip=""
+    local domain=""
+    local uuid=""
+    local short_id=""
+    local pubkey=""
+    local hostname=""
+    local url=""
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -213,14 +221,14 @@ user_url() {
         return 1
     fi
 
-    local ip=$(curl -sSL -4 ifconfig.me/ip)
-    local domain=$(jq -r '.inbounds[0].streamSettings.realitySettings.target' $CONFIG_PATH | cut -f 1 -d ":")
-    local uuid=$(user_list --all | grep "$name" | awk '{print $2}')
-    local short_id=$(user_list --all | grep "$name" | awk '{print $3}')
-    local pubkey=$(cat /usr/local/etc/xray/.secret | awk -F': ' '/Password/ {print $2}')
-    local hostname=$(hostname)
+    ip=$(curl -sSL -4 ifconfig.me/ip)
+    domain=$(jq -r '.inbounds[0].streamSettings.realitySettings.target' $CONFIG_PATH | cut -f 1 -d ":")
+    uuid=$(user_list --all | grep "$name" | awk '{print $2}')
+    short_id=$(user_list --all | grep "$name" | awk '{print $3}')
+    pubkey=$(awk -F': ' '/Password/ {print $2}' /usr/local/etc/xray/.secret)
+    hostname=$(hostname)
 
-    local url="vless://$uuid@$ip:443?type=tcp&security=reality&pbk=$pubkey&fp=chrome&sni=$domain&sid=$short_id&flow=xtls-rprx-vision#$hostname"
+    url="vless://$uuid@$ip:443?type=tcp&security=reality&pbk=$pubkey&fp=chrome&sni=$domain&sid=$short_id&flow=xtls-rprx-vision#$hostname"
     echo "$url"
 }
 
@@ -237,6 +245,8 @@ user_create() {
     fi
 
     local name=""
+    local uuid=""
+    local short_id=""
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -266,13 +276,13 @@ user_create() {
         esac
     done
 
-    local uuid=$(xray uuid)
-    local short_id=$(openssl rand -hex 8)
+    uuid=$(xray uuid)
+    short_id=$(openssl rand -hex 8)
 
     # adding user to temp DB
     if ! stat "$USERS_DB_PATH" &>/dev/null; then
         jq --arg uuid "$uuid" --arg email "$name" --arg shortId "$short_id" -n \
-            '[{"username": $email, "uuid": $uuid, "shortId": $shortId}]' > $tmp_users_db
+            '[{"username": $email, "uuid": $uuid, "shortId": $shortId}]' > "$tmp_users_db"
     else
         # check if user exists
         if user_list | grep "$name" &>/dev/null; then
@@ -281,18 +291,18 @@ user_create() {
         fi
         jq --arg uuid "$uuid" --arg email "$name" --arg shortId "$short_id" \
             '. += [{"username": $email, "uuid": $uuid, "shortId": $shortId}]' \
-            $USERS_DB_PATH > $tmp_users_db
+            $USERS_DB_PATH > "$tmp_users_db"
     fi
 
     # adding user to temp config
     jq --arg uuid "$uuid" --arg email "$name" --arg shortId "$short_id" \
         '.inbounds[0].settings.users += [{"id": $uuid,"email": $email}] |
         .inbounds[0].streamSettings.realitySettings.shortIds += [$shortId]' \
-        $CONFIG_PATH > $tmp_config
+        $CONFIG_PATH > "$tmp_config"
 
     # adding user to original DB and config
-    install -m 640 -o root -g xray $tmp_config $CONFIG_PATH
-    install -m 640 -o root -g xray $tmp_users_db $USERS_DB_PATH
+    install -m 640 -o root -g xray "$tmp_config" $CONFIG_PATH
+    install -m 640 -o root -g xray "$tmp_users_db" $USERS_DB_PATH
 
     systemctl restart xray
     echo "new user $name added and xray restarted"
@@ -311,6 +321,8 @@ install_xray() {
     fi
 
     local reality_target=""
+    local pkey=""
+    local default_username=""
 
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
@@ -371,20 +383,20 @@ install_xray() {
 
     # setting reality key pair
     xray x25519 > /usr/local/etc/xray/.secret
-    local pkey=$(cat /usr/local/etc/xray/.secret | awk -F': ' '/PrivateKey/ {print $2}')
+    pkey=$(awk -F': ' '/PrivateKey/ {print $2}' /usr/local/etc/xray/.secret)
 
     # adding reality secret key and reality target domain to temp config
     jq --arg pkey "$pkey" --arg reality_target "$reality_target" --arg target_name1 "$target_name1" --arg target_name2 "$target_name2" \
         '.inbounds[0].streamSettings.realitySettings.privateKey = $pkey |
         .inbounds[0].streamSettings.realitySettings.target = $reality_target |
         .inbounds[0].streamSettings.realitySettings.serverNames += [$target_name1, $target_name2]' \
-        config.json.example > $tmp_config
+        config.json.example > "$tmp_config"
 
     # installing config without users
-    install -m 640 -o root -g xray $tmp_config $CONFIG_PATH
+    install -m 640 -o root -g xray "$tmp_config" $CONFIG_PATH
 
     # creating first user
-    local default_username="xuser"
+    default_username="xuser"
     user_create --name "$default_username"
 }
 
@@ -403,7 +415,7 @@ manager_menu() {
 	echo "   5) Uninstall xray"
 	echo "   6) Exit"
 	until [[ ${MENU_OPTION:-} =~ ^[0-6]$ ]]; do
-		read -rp "Select an option [0-5]: " MENU_OPTION
+		read -rp "Select an option [0-6]: " MENU_OPTION
 	done
 	case "${MENU_OPTION}" in
 	0) install_xray -i;;
@@ -428,13 +440,13 @@ tmp_config=$(mktemp "config.json.XXXXXX")
 tmp_users_db=$(mktemp "users.json.XXXXXX")
 
 case "$COMMAND" in
-    install) install_xray $@ ;;
-    uninstall) uninstall_xray $@ ;;
-    interactive) manager_menu $@ ;;
-    user-create) user_create $@ ;;
-    user-list) user_list $@ ;;
-    user-url) user_url $@ ;;
-    user-delete) user_delete $@ ;;
+    install) install_xray "$@" ;;
+    uninstall) uninstall_xray "$@" ;;
+    interactive) manager_menu "$@" ;;
+    user-create) user_create "$@" ;;
+    user-list) user_list "$@" ;;
+    user-url) user_url "$@" ;;
+    user-delete) user_delete "$@" ;;
     -h|--help)
         show_help
         exit 0
