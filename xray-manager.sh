@@ -228,6 +228,11 @@ install_xray() {
         return 1
     fi
 
+    if [[ ! -e "./config.json.example" ]]; then
+        echo 'File config.json.example not found'
+        return 1
+    fi
+
     local reality_target=""
 
     while [[ "$#" -gt 0 ]]; do
