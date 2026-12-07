@@ -320,7 +320,7 @@ manager_menu() {
 	echo "   4) Revoke existing user"
 	echo "   5) Uninstall xray"
 	echo "   6) Exit"
-	until [[ ${MENU_OPTION:-} =~ ^[0-5]$ ]]; do
+	until [[ ${MENU_OPTION:-} =~ ^[0-6]$ ]]; do
 		read -rp "Select an option [0-5]: " MENU_OPTION
 	done
 	case "${MENU_OPTION}" in
