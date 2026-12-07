@@ -38,6 +38,10 @@ user-url options:
     --name [username]       Specify username
     -i                      Interactive URL creation
 
+user-delete options:
+    --name [username]       Specify username
+    -i                      Interactive URL creation
+
 install options:
     --reality-domain        Specify target domain for REALITY
     -i                      Interactive installation
@@ -86,6 +90,79 @@ user_list() {
                 ;;
         esac
     done
+}
+
+user_delete() {
+    if [[ ! -e  "$USERS_DB_PATH" ]]; then
+        echo 'Users database not created'
+        return 1
+    fi
+
+    if [[ $# -eq 0 ]]; then
+        echo 'You should specify options for this function'
+        show_help
+        return 1
+    fi
+
+    local name=""
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -i)
+                name=""
+                echo '----------------------'
+                echo 'Current existing users:'
+                user_list
+                echo '----------------------'
+                until [[ -n "$name" ]]; do
+                    read -rp "Enter new username: " name
+                done
+
+                break
+                ;;
+            --name)
+                if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+                    echo "Error: --name requires a value"
+                    show_help
+                    return 1
+                fi
+
+                name="$2"
+                shift 2
+                ;;
+            *)
+                echo 'Unknown option'
+                show_help
+                return 1
+                ;;
+        esac
+    done
+
+    # check if user does not exists
+    if ! user_list | grep "$name" &>/dev/null; then
+        echo "User $name does not exist"
+        return 1
+    fi
+
+    local short_id=$(user_list --all | grep "$name" | awk '{print $3}')
+
+    # removing user and saving result config to temp file
+    jq --arg email "$name" --arg shortId "$short_id" \
+        '.inbounds |= map(.settings.users |= map(select(.email != $email))) |
+        .inbounds[0].streamSettings.realitySettings.shortIds -= [$shortId]' \
+        $CONFIG_PATH > $tmp_config
+
+    # removing user and saving result DB to temp file
+    jq --arg email "$name" \
+        'map(select(.username != $email))' \
+        $USERS_DB_PATH > $tmp_users_db
+
+    # removing user from the original DB and config
+    install -m 640 -o root -g xray $tmp_config $CONFIG_PATH
+    install -m 640 -o root -g xray $tmp_users_db $USERS_DB_PATH
+
+    systemctl restart xray
+    echo "User $name removed and xray restarted"
 }
 
 user_url() {
@@ -333,7 +410,7 @@ manager_menu() {
 	1) user_create -i ;;
 	2) user_list ;;
 	3) user_url -i ;;
-	4) user_delete ;;
+	4) user_delete -i ;;
 	5) uninstall_xray ;;
 	6) exit 0 ;;
 	esac
@@ -357,6 +434,7 @@ case "$COMMAND" in
     user-create) user_create $@ ;;
     user-list) user_list $@ ;;
     user-url) user_url $@ ;;
+    user-delete) user_delete $@ ;;
     -h|--help)
         show_help
         exit 0
