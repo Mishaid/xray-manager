@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-REQUIRED_COMMANDS=("curl" "jq" "openssl")
+REQUIRED_COMMANDS=("curl" "jq" "openssl" "qrencode")
 CONFIG_PATH="/usr/local/etc/xray/config.json"
 USERS_DB_PATH="/usr/local/etc/xray/users.json"
 
@@ -229,6 +229,10 @@ user_url() {
     hostname=$(hostname)
 
     url="vless://$uuid@$ip:443?type=tcp&security=reality&pbk=$pubkey&fp=chrome&sni=$domain&sid=$short_id&flow=xtls-rprx-vision#$hostname"
+
+    qrencode "$url" -t ansiutf8
+    echo '----------------------'
+    echo "URL for user $name (or scan QR)":
     echo "$url"
 }
 
