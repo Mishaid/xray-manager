@@ -69,6 +69,20 @@ require_command() {
     }
 }
 
+set_bbr() {
+    local bbr=""
+    bbr=$(sysctl -a | grep net.ipv4.tcp_congestion_control)
+    if [ "$bbr" = "net.ipv4.tcp_congestion_control = bbr" ]; then
+        echo "bbr already set"
+        return 0
+    else
+        echo 'tcp_congestion_control will be set to bbr'
+        echo 'net.core.default_qdisc=fq' >> /etc/sysctl.d/99-custom.conf
+        echo 'net.ipv4.tcp_congestion_control=bbr' >> /etc/sysctl.d/99-custom.conf
+        sysctl -p
+    fi
+}
+
 user_list() {
     if [[ ! -e  "$USERS_DB_PATH" ]]; then
         echo 'Users database not created'
@@ -382,6 +396,7 @@ install_xray() {
         rm -rfv -- /usr/local/etc/xray/
     fi
 
+    set_bbr
     bash -c "$(curl -sSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install
 
     # setting reality target domain
@@ -538,6 +553,3 @@ case "$COMMAND" in
         exit 1
         ;;
 esac
-
-# echo 'net.core.default_qdisc=fq' >> /etc/sysctl.d/99-custom.conf
-# echo 'net.ipv4.tcp_congestion_control=bbr' >> /etc/sysctl.d/99-custom.conf
