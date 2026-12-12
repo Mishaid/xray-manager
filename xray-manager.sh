@@ -42,6 +42,10 @@ user-delete options:
     --name [username]       Specify username
     -i                      Interactive URL creation
 
+reality-domain options:
+    --domain [domain]       Specify target domain name
+    -i                      Interactive domain change
+
 install options:
     --reality-domain        Specify target domain for REALITY
     -i                      Interactive installation
@@ -404,6 +408,76 @@ install_xray() {
     user_create --name "$default_username"
 }
 
+reality_domain() {
+    if [[ $# -eq 0 ]]; then
+        echo 'You should specify options for this function'
+        show_help
+        return 1
+    fi
+
+    if ! require_command xray; then
+        echo "Seems like xray not installed"
+        return 1
+    fi
+
+    local reality_target=""
+    local current_target=""
+
+    while [[ "$#" -gt 0 ]]; do
+        case "$1" in
+            -i)
+                reality_target=""
+                current_target=$(jq -r '.inbounds[0].streamSettings.realitySettings.target' $CONFIG_PATH)
+                echo "Current REALITY domain: $current_target"
+
+                until curl -sSL "https://$reality_target" &>/dev/null; do
+                    read -rp 'Enter target domain for REALIY (port 443 will be used in config): ' reality_target
+                done
+
+                break
+                ;;
+            --domain)
+                if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+                    echo "--domain requires a value"
+                    show_help
+                    return 1
+                fi
+
+                reality_target="$2"
+                shift 2
+                ;;
+            *)
+                echo 'Unknown option'
+                show_help
+                return 1
+                ;;
+        esac
+    done
+
+    if ! curl -sSL "https://$reality_target" 1>/dev/null; then
+        echo 'Invalid target domain'
+        return 1
+    fi
+
+    # setting reality target domain
+    target_name1="$reality_target"
+    target_name2="www.$reality_target"
+    reality_target="$reality_target:443"
+
+    # adding reality target domain to temp config
+    jq --arg reality_target "$reality_target" --arg target_name1 "$target_name1" --arg target_name2 "$target_name2" \
+        '.inbounds[0].streamSettings.realitySettings.target = $reality_target |
+        .inbounds[0].streamSettings.realitySettings.serverNames = [$target_name1, $target_name2]' \
+        $CONFIG_PATH > "$tmp_config"
+
+    # installing config without users
+    install -m 640 -o root -g xray "$tmp_config" $CONFIG_PATH
+
+    systemctl restart xray
+    echo 'New REALITY domain set and xray restarted.'
+    echo 'You should generate new URLs for existing users.'
+}
+
 uninstall_xray() {
     echo 'uninstalling xray'
     bash -c "$(curl -sSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ remove
@@ -416,10 +490,11 @@ manager_menu() {
 	echo "   2) List all users"
 	echo "   3) Generate URL for user"
 	echo "   4) Revoke existing user"
-	echo "   5) Uninstall xray"
-	echo "   6) Exit"
-	until [[ ${MENU_OPTION:-} =~ ^[0-6]$ ]]; do
-		read -rp "Select an option [0-6]: " MENU_OPTION
+	echo "   5) Change reality domain"
+	echo "   6) Uninstall xray"
+	echo "   7) Exit"
+	until [[ ${MENU_OPTION:-} =~ ^[0-7]$ ]]; do
+		read -rp "Select an option [0-7]: " MENU_OPTION
 	done
 	case "${MENU_OPTION}" in
 	0) install_xray -i;;
@@ -427,8 +502,9 @@ manager_menu() {
 	2) user_list ;;
 	3) user_url -i ;;
 	4) user_delete -i ;;
-	5) uninstall_xray ;;
-	6) exit 0 ;;
+	5) reality_domain -i ;;
+	6) uninstall_xray ;;
+	7) exit 0 ;;
 	esac
 }
 
@@ -451,6 +527,7 @@ case "$COMMAND" in
     user-list) user_list "$@" ;;
     user-url) user_url "$@" ;;
     user-delete) user_delete "$@" ;;
+    reality-domain) reality_domain "$@" ;;
     -h|--help)
         show_help
         exit 0
